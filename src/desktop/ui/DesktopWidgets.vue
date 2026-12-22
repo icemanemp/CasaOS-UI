@@ -14,7 +14,7 @@
 					<template #default="{ card }">
 						<CardSeen :card="card" @seen="seen = { ...seen, [item.name]: $event }" />
 						<b-dropdown :aria-hidden="index >= shownChips ? 'true' : undefined" :class="{ 'is-folded': index >= shownChips }" :data-chip="item.name"
-							:mobile-modal="false" :trigger-tabindex="-1" aria-role="dialog" class="dk-chip-drop" position="is-bottom-left">
+							:mobile-modal="false" :trigger-tabindex="-1" aria-role="dialog" class="dk-chip-drop" position="is-bottom-left" @active-change="activeChips[item.name] = $event">
 							<template #trigger>
 								<button :aria-label="`${chipTitle(card, item)}: ${chipValue(card)}`" :title="chipTitle(card, item)" class="dk-chip" type="button"
 									@contextmenu.prevent.stop="menu(item, true, $event)" @keydown.shift.f10.prevent.stop="menu(item, true, $event)"
@@ -35,13 +35,14 @@
 										<span :class="`is-${row.level || 'none'}`" class="dk-chip-value">{{ row.value }}</span>
 									</li>
 								</ul>
+								<HistoryAccess v-if="activeChips[item.name]" :id="item.id" :card="card" />
 								<a v-if="card && card.link" :href="card.link.url" class="dk-chip-link" rel="noopener noreferrer" target="_blank">{{ card.link.label }}</a>
 							</b-dropdown-item>
 						</b-dropdown>
 					</template>
 				</ModuleCard>
 			</span>
-			<b-dropdown v-if="foldedChips.length" :mobile-modal="false" :trigger-tabindex="-1" aria-role="list" class="dk-chip-drop" position="is-bottom-left">
+			<b-dropdown v-if="foldedChips.length" :mobile-modal="false" :trigger-tabindex="-1" aria-role="list" class="dk-chip-drop" position="is-bottom-left" @active-change="moreOpen = $event">
 				<template #trigger>
 					<button :aria-label="$t('{n} more', { n: foldedChips.length })" class="dk-chip is-more" type="button">
 						+{{ foldedChips.length }}
@@ -49,7 +50,7 @@
 				</template>
 				<b-dropdown-item :focusable="false" class="dk-chip-card" custom>
 					<!-- each folded chip opens in place, with the same details as a chip of the row -->
-					<details v-for="item in foldedChips" :key="item.name" class="dk-chip-fold">
+					<details v-for="item in foldedChips" :key="item.name" class="dk-chip-fold" @toggle="foldOpen[item.name] = $event.target.open">
 						<summary :title="chipTitle(seen[item.name], item)" class="dk-chip-row" @contextmenu.prevent.stop="menu(item, true, $event)"
 							@keydown.context-menu.prevent.stop="menu(item, true, $event)" @keydown.shift.f10.prevent.stop="menu(item, true, $event)">
 							<b-icon :icon="seen[item.name] ? seen[item.name].icon : fallbackIcon" pack="casa" size="is-small" />
@@ -64,6 +65,7 @@
 									<span :class="`is-${row.level || 'none'}`" class="dk-chip-value">{{ row.value }}</span>
 								</li>
 							</ul>
+							<HistoryAccess v-if="moreOpen && foldOpen[item.name]" :id="item.id" :card="seen[item.name]" />
 							<a v-if="seen[item.name].link" :href="seen[item.name].link.url" class="dk-chip-link" rel="noopener noreferrer" target="_blank">{{ seen[item.name].link.label }}</a>
 						</template>
 					</details>
@@ -80,14 +82,21 @@
 			<ModuleCard :module="{ name: widget.name, title: widget.title }" :source="widget.source" @gone="apiWidgetGone($event)" />
 		</div>
 	</div>
+	<Teleport v-if="phone && phoneHistory.length" to="#dk-phone-widget-history" defer>
+		<div class="dk-phone-widget-history" :aria-label="$t('Historical readings')" role="region">
+			<ModuleCard v-for="widget in phoneHistory" :key="widget.name" :module="widget" :source="widget.source" @gone="apiWidgetGone($event)" />
+		</div>
+	</Teleport>
 </template>
 
 <script>
+import { apiWidgetsMixin } from '@/components/apiWidgets/apiWidgetsMixin'
+import { chipLevel, chipName, chipTitle, chipValue } from '@/components/apiWidgets/chip'
 // The owner's API widgets (Settings › API widgets) and the weather on the desktop, read through the box as the dashboards read them.
 // The core lets only the owner read the widgets, so other accounts see none (and ask nothing). Their order, the hidden ones and which
 // are chips are the account's choice of the dashboards (`widgets_config`, ../widgets.js): changed here, it changes there too.
-import { apiWidgetsMixin } from '@/components/apiWidgets/apiWidgetsMixin'
-import { chipLevel, chipName, chipTitle, chipValue } from '@/components/apiWidgets/chip'
+import HistoryAccess from '@/components/apiWidgets/HistoryAccess.vue'
+import { capability, chartChanges, configFor, historySession, preferencesFor, savedPreference } from '@/components/apiWidgets/historyPreferences'
 import ModuleCard from '@/components/moduleCards/ModuleCard.vue'
 import { CARD_ICON_FALLBACK } from '@/components/moduleCards/moduleCards'
 import WeatherWidget from '@/components/weather/WeatherWidget.vue'
@@ -116,7 +125,7 @@ const GAP = 6
 
 export default {
 	name: 'DesktopWidgets',
-	components: { CardSeen, ModuleCard, WeatherWidget },
+	components: { CardSeen, HistoryAccess, ModuleCard, WeatherWidget },
 	mixins: [apiWidgetsMixin],
 	props: {
 		// where the person moved the column (DesktopRoot.blockStyle); its own place when null
@@ -137,12 +146,18 @@ export default {
 			fallbackIcon: CARD_ICON_FALLBACK,
 			// what each chip's card said, by name
 			seen: {},
+			activeChips: {},
+			foldOpen: {},
+			moreOpen: false,
+			phoneHistory: [],
+			historySerial: 0,
 			// the size changes go one after the other: each reads what the one before wrote
 			sizeSave: Promise.resolve(),
 			gone: false,
 		}
 	},
 	computed: {
+		historyChanges() { return chartChanges.value },
 		split() {
 			return deskWidgets(this.apiWidgets, this.saved, this.targets)
 		},
@@ -154,6 +169,8 @@ export default {
 		},
 	},
 	watch: {
+		'historyChanges': 'loadPhoneHistory',
+		'split': 'loadPhoneHistory',
 		'split.readings': {
 			immediate: true,
 			handler(value) {
@@ -169,8 +186,10 @@ export default {
 		},
 	},
 	mounted() {
-		if (this.phone)
+		if (this.phone) {
+			this.loadPhoneHistory()
 			return
+		}
 		window.addEventListener('resize', this.measure)
 		if (typeof ResizeObserver !== 'undefined') {
 			// the row's room changes with the weather's width and the page's; the chips' with their values
@@ -186,8 +205,31 @@ export default {
 		this.observer?.disconnect()
 		this.savedSerial++
 		this.gone = true
+		this.historySerial++
 	},
 	methods: {
+		async loadPhoneHistory() {
+			if (!this.phone)
+				return
+			const serial = ++this.historySerial
+			const scope = historySession(this.$store)
+			if (!scope) {
+				this.phoneHistory = []
+				return
+			}
+			if (document.hidden)
+				return
+			try {
+				await preferencesFor(scope, this.$api.users)
+				const widgets = [...this.split.chips, ...this.split.cards].filter(widget => savedPreference(widget.name).inline)
+				const configs = widgets.length && (await capability(scope))?.data ? await Promise.all(widgets.map(widget => configFor(scope, widget.id).catch(() => null))) : []
+				if (serial === this.historySerial && scope === historySession(this.$store))
+					this.phoneHistory = widgets.filter((widget, index) => configs[index]?.data?.series?.some(s => !s.closed && s.id === savedPreference(widget.name).primary))
+			} catch {
+				if (serial === this.historySerial)
+					this.phoneHistory = []
+			}
+		},
 		chipLevel,
 		chipName,
 		chipTitle,
@@ -265,6 +307,7 @@ export default {
 </script>
 
 <style scoped>
+.dk-phone-widget-history { display: grid; gap: .5rem; padding: 8px 16px; }
 /* under the clock, right-aligned with it; the place above the This box panel (top 298px) */
 .dk-chips {
 	position: relative;

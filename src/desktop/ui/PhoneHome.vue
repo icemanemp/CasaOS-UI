@@ -33,6 +33,8 @@
 			</div>
 		</div>
 
+		<div id="dk-phone-widget-history"></div>
+
 		<nav :aria-label="$t('Taskbar')" class="dk-phone-dock">
 			<button v-for="app in dock" :key="app.ref" :aria-label="titleOf(app)" type="button" @click="$emit('open', app)"
 				@contextmenu.prevent="$emit('menu', app, { x: $event.clientX, y: $event.clientY })">

@@ -1,7 +1,7 @@
 <template>
 	<div class="meter" @click.stop @contextmenu.stop @dblclick.stop @keydown.stop @pointerdown.stop>
 		<button :aria-label="$t('Widget layout')" class="configure" type="button" @click="$refs.settings.open()">•••</button>
-		<button v-if="size" class="pill" :class="{ alert }" :aria-label="hint" aria-haspopup="dialog" :title="hint" type="button" @click="$refs.panel.showModal()">
+		<button v-if="size" class="pill" :class="{ alert }" :aria-label="hint" aria-haspopup="dialog" :title="hint" type="button" @click="openPanel">
 			<span v-if="alert" class="alert-mark">!</span>
 			<span v-if="size >= 2 && settings.mode === 2 && model.visible.length" class="reading-lines">
 				<span v-for="(row, index) in model.visible.slice(0, size === 3 ? 8 : 3)" :key="index"><span>{{ row.label }}</span><b>{{ row.value }}</b></span>
@@ -14,9 +14,10 @@
 			<span v-if="size === 3 && settings.mode === 1" class="reading-lines">
 				<span v-for="(row, index) in extra" :key="index"><span>{{ row.label }}</span><b>{{ row.value }}</b></span>
 			</span>
+			<HistorySpark v-if="trendWidget" :id="trendWidget.id" :card="cards.get(trendWidget.name)" :row-label="model.primary.label" />
 			<small v-if="size === 1 && group.widgets.length > 1">+{{ group.widgets.length - 1 }}</small>
 		</button>
-		<dialog ref="panel" class="details" :aria-label="title" :class="{ compact: group.view === 'compact' }">
+		<dialog ref="panel" class="details" :aria-label="title" :class="{ compact: group.view === 'compact' }" @close="panelOpen = false">
 			<header>
 				<strong>{{ title }}</strong>
 				<button type="button" :aria-label="$t('Close')" @click="$refs.panel.close()">&times;</button>
@@ -38,6 +39,7 @@
 						<a v-if="card?.link" :href="card.link.url" target="_blank" rel="noopener noreferrer">{{ card.link.label }}</a>
 					</template>
 				</ModuleCard>
+				<HistoryAccess v-if="panelOpen && widget.id" :id="widget.id" :card="cards.get(widget.name)" />
 			</section>
 		</dialog>
 		<ReadingSettings ref="settings" :cards="cards" :defaults="group.defaults" :group="group" :title="title" @defaults="$emit('defaults')" @save="$emit('configure', $event)" />
@@ -46,26 +48,35 @@
 
 <script>
 import { chipTitle, chipValue } from '@/components/apiWidgets/chip'
+import HistoryAccess from '@/components/apiWidgets/HistoryAccess.vue'
+import HistorySpark from '@/components/apiWidgets/HistorySpark.vue'
 import ModuleCard from '@/components/moduleCards/ModuleCard.vue'
 import { present } from '../layout/readings'
 import CardSeen from './CardSeen'
 import ReadingSettings from './ReadingSettings.vue'
 
 export default {
-	components: { CardSeen, ModuleCard, ReadingSettings },
+	components: { CardSeen, HistoryAccess, HistorySpark, ModuleCard, ReadingSettings },
 	props: {
 		size: { type: Number, default: 1 },
 		group: { type: Object, required: true },
 		title: { type: String, required: true },
 	},
 	emits: ['gone', 'configure', 'defaults'],
-	data: () => ({ cards: new Map() }),
+	data: () => ({ cards: new Map(), panelOpen: false }),
 	computed: {
 		settings() {
 			return this.group.settings || {}
 		},
 		model() {
 			return present(this.group.widgets, this.cards, this.settings)
+		},
+		trendWidget() {
+			const { primary, stale, unique } = this.model
+			if (this.size < 2 || this.group.view !== 'detail' || this.settings.mode === 2 || (this.size === 2 && this.settings.mode === 1 && this.model.summary.length > 0) || stale || !primary || !unique.includes(primary) || this.settings.hidden?.includes(primary.id) || (this.size === 3 && this.extra.length > 2))
+				return null
+			const [name] = JSON.parse(primary.id)
+			return this.group.widgets.find(widget => widget.name === name && widget.id)
 		},
 		extra() {
 			const { visible, primary, summary } = this.model
@@ -88,6 +99,10 @@ export default {
 		},
 	},
 	methods: {
+		openPanel() {
+			this.panelOpen = true
+			this.$refs.panel.showModal()
+		},
 		chipValue,
 		remember(name, card) {
 			this.cards.set(name, card)
